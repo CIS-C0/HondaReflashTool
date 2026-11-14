@@ -1,5 +1,14 @@
 # Fork notes: SH7058 (37805-R42) flashing fixes
 
+> [!CAUTION]
+> ## DISCLAIMER: USE AT YOUR OWN RISK, THE AUTHOR IS NOT RESPONSIBLE
+> **This modified tool is shared for educational and research purposes only. The author accepts NO responsibility and
+> NO liability for any damage, loss, injury, fine or legal consequence resulting from its use.** Reflashing an ECU can
+> brick it and damage the vehicle; modifying a vehicle can be illegal where you live. Everything is provided "AS IS",
+> with no warranty of any kind. Tested on one ECU (37805-R42-A240) and one adapter only. Not affiliated with Honda.
+>
+> **By using this tool you accept the full [DISCLAIMER](DISCLAIMER.md). If you do not accept it, do not use it.**
+
 This fork of [bouletmarc/HondaReflashTool](https://github.com/bouletmarc/HondaReflashTool) holds the changes made to
 flash a 2011 Honda Accord ECU 37805-R42-A240 (Renesas SH7058, 1 MB, Keihin) with a GODIAG J2534 adapter. The whole
 project (method, knowledge base, firmware files, logs): **[CIS-C0/accord-k24z3-ecu-tuning](https://github.com/CIS-C0/accord-k24z3-ecu-tuning)**.

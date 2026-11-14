@@ -1,5 +1,14 @@
 # HondaReflashTool
 
+> [!CAUTION]
+> ## DISCLAIMER: USE AT YOUR OWN RISK, THE AUTHOR IS NOT RESPONSIBLE
+> **This modified tool is shared for educational and research purposes only. The author accepts NO responsibility and
+> NO liability for any damage, loss, injury, fine or legal consequence resulting from its use.** Reflashing an ECU can
+> brick it and damage the vehicle; modifying a vehicle can be illegal where you live. Everything is provided "AS IS",
+> with no warranty of any kind. Tested on one ECU (37805-R42-A240) and one adapter only. Not affiliated with Honda.
+>
+> **By using this tool you accept the full [DISCLAIMER](DISCLAIMER.md). If you do not accept it, do not use it.**
+
 Open Source CanBUS J2534 Honda/Acura Reflash Tool (Work in Progress)
 
 You can download the Tool and **use at Your Own Risk!**
