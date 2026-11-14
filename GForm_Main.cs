@@ -120,8 +120,6 @@ public class GForm_Main : DarkForm
     {
         Timer1.Stop();
 
-        DarkMessageBox.Show(this, "To access the most lastest updates and features, purchase the software at:" + Environment.NewLine + "https://www.bmdevs-shop.com/", "Outdated!", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-
         Editortable_0 = new Editortable(ref GForm_Main_0);
         Class_Checksums_0 = new Class_Checksums();
         Class_Checksums_0.Load(ref GForm_Main_0);
