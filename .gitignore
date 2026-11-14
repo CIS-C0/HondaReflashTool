@@ -1,0 +1,7 @@
+bin/**/*.exe
+bin/**/*.dll
+bin/**/*.pdb
+bin/**/*.config
+bin/**/*.zip
+bin/Release/
+obj/

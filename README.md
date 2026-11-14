@@ -34,8 +34,8 @@ Details: [FORK_NOTES.md](FORK_NOTES.md).
 ## Build
 
 > [!WARNING]
-> `bin/Debug/FlashToolTest.exe` is the **original upstream binary** and does **not** contain these changes.
-> Build from source.
+> No prebuilt binary is included. Build from source: an exe from the upstream releases does **not** contain these
+> changes.
 
 No Visual Studio needed (.NET Framework 4.5):
 
@@ -44,7 +44,7 @@ MSBuild.exe FlashToolTest.csproj /t:Rebuild /p:Configuration=Debug /p:OutputPath
 ```
 
 MSBuild from the .NET Framework 4 folder, Roslyn from its compiler NuGet package. If the build folder lacks them, copy
-`ECUS_KEYS.txt`, `Definitions/` and the other support files from `bin/Debug` next to the built exe. Run the self test before anything else.
+`ECUS_KEYS.txt`, `Definitions/` and the other support files (from the repo root and `bin/Debug`) next to the built exe. Run the self test before anything else.
 
 ## Flash procedure used (37805-R42-A240)
 
