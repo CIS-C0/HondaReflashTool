@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -70,6 +70,8 @@ public class GForm_Main : DarkForm
         Timer1.Tick += new EventHandler(TimerEventProcessor);
         Timer1.Start();
 
+        this.FormClosing += new FormClosingEventHandler(GForm_Main_FormClosing);
+
         //label1.Text = "";
         //TimerJ2534.Interval = 1000;
         //TimerJ2534.Tick += new EventHandler(TimerEventProcessorJ2534);
@@ -131,6 +133,59 @@ public class GForm_Main : DarkForm
 
         this.method_1("--------------------------------------");
         this.Enabled = true;
+
+        BaseTitle = this.Text;
+        BatteryTimer.Interval = 3000;
+        BatteryTimer.Tick += new EventHandler(BatteryTimer_Tick);
+        BatteryTimer.Start();
+    }
+
+    //Live battery voltage (OBD pin 16, read by the J2534 adapter) shown in the window title.
+    //When idle it opens the adapter for a short read every 3 sec, but never while anything else uses the adapter:
+    //the form is disabled during Connect ECU, ROM read and flash, DiagMode is set during Connect ECU, J2534 Command
+    //and Flash Firmware, and the OBD2 scan tool keeps its own connection open. During Flash Firmware the voltage
+    //is read through the flash connection instead (see FlashRWD_DoWork).
+    private System.Windows.Forms.Timer BatteryTimer = new System.Windows.Forms.Timer();
+    private bool BatteryPolling = false;
+    private string BaseTitle = "";
+
+    private void SetBatteryText(string ThisText)
+    {
+        try
+        {
+            if (this.InvokeRequired) this.BeginInvoke(new MethodInvoker(delegate { this.Text = BaseTitle + " | Battery: " + ThisText; }));
+            else this.Text = BaseTitle + " | Battery: " + ThisText;
+        }
+        catch { }
+    }
+
+    private void BatteryTimer_Tick(object sender, EventArgs e)
+    {
+        if (BatteryPolling) return;
+        if (!this.Enabled || DiagMode || J2534AdapterName == "") return;
+        if (this.backgroundWorker_0 != null && this.backgroundWorker_0.IsBusy) return;
+        foreach (Form ThisForm in Application.OpenForms)
+        {
+            if (ThisForm is frmOBD2Scan) { SetBatteryText("-- (OBD2 scan open)"); return; }
+        }
+
+        BatteryPolling = true;
+        try
+        {
+            using (API api = APIFactory.GetAPI(J2534AdapterName))
+            using (Device device = api.GetDevice(""))
+            {
+                SetBatteryText((device.MeasureBatteryVoltage() / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " V");
+            }
+        }
+        catch
+        {
+            SetBatteryText("-- (adapter not available)");
+        }
+        finally
+        {
+            BatteryPolling = false;
+        }
     }
 
     /*private void TimerEventProcessorJ2534(Object myObject, EventArgs myEventArgs)
@@ -167,6 +222,16 @@ public class GForm_Main : DarkForm
 
     public void method_1(string string_3)
     {
+        //Also keep log lines in a file next to the exe, only while Connect ECU runs (never during flashing)
+        if (DiagMode)
+        {
+            try
+            {
+                File.AppendAllText(Path.Combine(Application.StartupPath, "J2534_debug.log"), DateTime.Now.ToString("HH:mm:ss.fff") + " " + string_3 + Environment.NewLine);
+            }
+            catch { }
+        }
+
         try
         {
             Console.WriteLine(string_3);
@@ -307,7 +372,26 @@ public class GForm_Main : DarkForm
         }
     }*/
 
+    //true only while Connect ECU, J2534 Command or Flash Firmware runs, enables the extra diagnostic logs and the log file
+    private bool DiagMode = false;
+
+    //ECU calibration used for the unlock key, set on the UI thread before the flash worker starts
+    private string FlashCalID = "";
+
     private void darkButton1_Click(object sender, EventArgs e)
+    {
+        DiagMode = true;
+        try
+        {
+            ConnectECU();
+        }
+        finally
+        {
+            DiagMode = false;
+        }
+    }
+
+    private void ConnectECU()
     {
         //ECU_Unlocked = false;
         this.Enabled = false;
@@ -330,9 +414,14 @@ public class GForm_Main : DarkForm
             {
                 using (Device device = api.GetDevice(""))
                 {
+                    LogDeviceInfo(device);
+
+                    bool NoResponse = false;
                     using (Channel channel = device.GetChannel(Protocol.ISO15765, Baud.CAN, ConnectFlag.CAN_29BIT_ID, false))
                     {
+                        this.method_1("DIAG: ISO15765 500k CAN_29BIT_ID channel opened");
                         LoadJ2534Channel(channel);
+                        LogChannelConfig(channel);
 
                         int num2 = 0;
                         byte[] arraySend1 = new byte[]
@@ -341,10 +430,17 @@ public class GForm_Main : DarkForm
                             0xF1,
                             0x90
                         };
-                        byte[] Received = SendJ2534Message(channel, arraySend1, 5, true);
-                        if (BadResponceReceived)
+                        byte[] Received = SendJ2534Request(channel, arraySend1);
+                        if (Received == null)
                         {
-                            Class_ODB.NegativeResponse negativeResponse = (Class_ODB.NegativeResponse)Received[6];
+                            //no responce at all, dont crash on the null array, run diagnostics instead
+                            this.method_1("DIAG: no response to 22 F1 90 on 0x18DA" + ECU_Byte.ToString("X2") + "F1");
+                            ProbeRawReceive(channel, arraySend1);
+                            NoResponse = true;
+                        }
+                        else if (BadResponceReceived)
+                        {
+                            Class_ODB.NegativeResponse negativeResponse = Received.Length > 6 ? (Class_ODB.NegativeResponse)Received[6] : 0;
                             if (negativeResponse == Class_ODB.NegativeResponse.REQUEST_OUT_OF_RANGE)
                             {
                                 //we have responce from ecu, it mean the ecu is connected but just cant proceed to reading VIN
@@ -358,11 +454,14 @@ public class GForm_Main : DarkForm
                             return;
                         }
 
-                        int num4 = smethod_0(Received, byte_1);
-                        if (num4 != -1)
+                        if (!NoResponse)
                         {
-                            byte[] bytes = new byte[0x10];
-                            Array.Copy(Received, 8, bytes, 0, 0x10);
+                        int num4 = smethod_0(Received, byte_1);
+                        //reply seen on this car: 18 DA F1 10 62 F1 90 11 + 17 VIN chars + 00 00 00, so VIN start at index 8 and is 17 (0x11) long
+                        if (num4 != -1 && Received.Length >= 8 + 0x11)
+                        {
+                            byte[] bytes = new byte[0x11];
+                            Array.Copy(Received, 8, bytes, 0, 0x11);
                             this.darkTextBox_1.Text = Encoding.ASCII.GetString(bytes);  //Display VIN number
                             this.method_1("VIN:" + Encoding.ASCII.GetString(bytes));
                             num2 = 1;
@@ -375,7 +474,7 @@ public class GForm_Main : DarkForm
                             0xF1,
                             0x81
                         };
-                        Received = SendJ2534Message(channel, arraySend1, 5, true);
+                        Received = SendJ2534Request(channel, arraySend1);
                         if (BadResponceReceived)
                         {
                             this.Enabled = true;
@@ -383,12 +482,14 @@ public class GForm_Main : DarkForm
                         }
 
                         int num6 = smethod_0(Received, byte_0);
-                        if (num6 != -1)
+                        //CAL_ID start at index 7, up to 16 chars (reply length not verified yet on this car, so dont read past the end)
+                        int CalIDLength = Received == null ? 0 : Math.Min(0x10, Received.Length - 7);
+                        if (num6 != -1 && CalIDLength > 0)
                         {
-                            byte[] bytes = new byte[0x10];
-                            Array.Copy(Received, 7, bytes, 0, 0x10);
-                            this.darkTextBox_2.Text = Encoding.ASCII.GetString(bytes);   //Display CAL_ID Number
-                            this.method_1("ID:" + Encoding.ASCII.GetString(bytes));
+                            byte[] bytes = new byte[CalIDLength];
+                            Array.Copy(Received, 7, bytes, 0, CalIDLength);
+                            this.darkTextBox_2.Text = Encoding.ASCII.GetString(bytes).TrimEnd('\0');   //Display CAL_ID Number
+                            this.method_1("ID:" + Encoding.ASCII.GetString(bytes).TrimEnd('\0'));
                             this.method_1("Vehicle is Online");
                             num2 = 2;
                         }
@@ -409,17 +510,284 @@ public class GForm_Main : DarkForm
                             SetButtons();
                             this.Enabled = true;
                         }
+                        }
+                    }
+
+                    if (NoResponse)
+                    {
+                        //29bit channel is closed now, check if the ECU answer standard OBD2 11bit on the same adapter
+                        ProbeOBD11Bit(device);
+                        this.method_1("DIAG: done, log saved to " + Path.Combine(Application.StartupPath, "J2534_debug.log"));
+                        DarkMessageBox.Show(this, "No response from the ECU on 0x18DA" + ECU_Byte.ToString("X2") + "F1.\n\rDiagnostic results are in the log and in J2534_debug.log next to the exe.", "Failed to detect Ecu", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                     }
                 }
             }
             catch (Exception ex)
             {
                 this.Enabled = true;
+                this.method_1("Connect ECU error: " + Environment.NewLine + ex);
                 DarkMessageBox.Show(this, ex.Message);
             }
         }
         this.Enabled = true;
         return;
+    }
+
+    private void LogDeviceInfo(Device device)
+    {
+        this.method_1("--------------------------------------");
+        this.method_1("DIAG: adapter DLL: " + J2534AdapterName);
+        try { this.method_1("DIAG: device name: " + device.DeviceName); } catch (Exception ex) { this.method_1("DIAG: device name error: " + ex.Message); }
+        try { this.method_1("DIAG: firmware: " + device.FirmwareVersion + " | driver: " + device.DriverVersion + " | API: " + device.APIVersion); } catch (Exception ex) { this.method_1("DIAG: version error: " + ex.Message); }
+        try { this.method_1("DIAG: battery voltage (pin 16): " + (device.MeasureBatteryVoltage() / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " V"); } catch (Exception ex) { this.method_1("DIAG: battery voltage error: " + ex.Message); }
+    }
+
+    private void LogChannelConfig(Channel channel)
+    {
+        try
+        {
+            //GetConfig(Parameter) throws inside J2534-Sharp, use the array version
+            SConfig[] config = channel.GetConfig(new SConfig[] { new SConfig(Parameter.DATA_RATE, 0), new SConfig(Parameter.LOOP_BACK, 0) });
+            foreach (SConfig item in config) this.method_1("DIAG: " + item.Parameter + "=" + item.Value);
+        }
+        catch (Exception ex) { this.method_1("DIAG: GetConfig error: " + ex.Message); }
+        try
+        {
+            foreach (MessageFilter filter in channel.FilterList)
+            {
+                this.method_1("DIAG: filter id=" + filter.FilterId + " type=" + filter.FilterType
+                    + " mask=" + smethod_1(filter.Mask ?? new byte[0])
+                    + "pattern=" + smethod_1(filter.Pattern ?? new byte[0])
+                    + "flow=" + smethod_1(filter.FlowControl ?? new byte[0]));
+            }
+        }
+        catch (Exception ex) { this.method_1("DIAG: filter list error: " + ex.Message); }
+    }
+
+    //Used by Connect ECU and by the .rwd flash (the bin flash and ROM read still use SendJ2534Message).
+    //SendJ2534Message returns the Nth received message, but the adapter also returns loopback/indication
+    //messages (GODIAG gives TX_INDICATION, TX echo, START_OF_MESSAGE then the reply), so the count is adapter dependant,
+    //and it also searches the TX echo for 'ECU 7F' so data bytes can look like a negative responce.
+    //Here we skip those by their RxStatus flags and only accept a reply from 18 DA F1 <ECU> matching the request.
+    //Verbose=false only logs failures (used for the transfer data blocks).
+    private byte[] SendJ2534Request(Channel channel, byte[] MessageBytes, bool Verbose = true)
+    {
+        BadResponceReceived = false;
+        try
+        {
+            byte[] arrayCommandFinal = new byte[] { 0x18, 0xDA, ECU_Byte, 0xF1 }.Concat(MessageBytes).ToArray();
+            if (Verbose) SetCommandText(MessageBytes);
+            channel.ClearRxBuffer();
+            channel.SendMessage(new SAE.J2534.Message(arrayCommandFinal, TxFlag.CAN_29BIT_ID | TxFlag.ISO15765_FRAME_PAD));
+            if (Verbose) this.method_1("Send: " + smethod_1(arrayCommandFinal));
+
+            byte PositiveSID = (byte)(MessageBytes[0] + 0x40);
+            DateTime Deadline = DateTime.Now.AddMilliseconds(2000);
+            while (DateTime.Now < Deadline)
+            {
+                GetMessageResults results = channel.GetMessages(1, 200);
+                if (Verbose) LogReceived("DIAG: GetMessages(1, 200)", results);
+                if (results.Messages == null) continue;
+
+                foreach (SAE.J2534.Message message in results.Messages)
+                {
+                    if ((message.RxStatus & (RxFlag.TX_MSG_TYPE | RxFlag.START_OF_MESSAGE)) != 0) continue;
+                    byte[] Data = message.Data;
+                    if (Data == null || Data.Length < 5) continue;
+                    if (Data[0] != 0x18 || Data[1] != 0xDA || Data[2] != 0xF1 || Data[3] != ECU_Byte) continue;
+
+                    if (Data[4] == 0x7F && Data.Length >= 7 && Data[5] == MessageBytes[0])
+                    {
+                        if (Data[6] == 0x78)
+                        {
+                            //response pending, give the ECU up to 10sec more
+                            if (Verbose) this.method_1("Response pending...");
+                            Deadline = DateTime.Now.AddMilliseconds(10000);
+                            continue;
+                        }
+                        this.method_1("Received:" + smethod_1(Data));
+                        this.method_1("BAD Response: " + ((Class_ODB.Mode)Data[5]).ToString() + "|" + ((Class_ODB.NegativeResponse)Data[6]).ToString());
+                        BadResponceReceived = true;
+                        return Data;
+                    }
+                    if (Data[4] == PositiveSID)
+                    {
+                        if (Verbose) this.method_1("Received:" + smethod_1(Data));
+                        return Data;
+                    }
+                    this.method_1("DIAG: ignored unexpected message: " + smethod_1(Data));
+                }
+            }
+            this.method_1("Timeout waiting for response");
+        }
+        catch (Exception ex)
+        {
+            this.method_1("Could not send J2534 message with error: " + Environment.NewLine + ex);
+        }
+        BadResponceReceived = true;
+        return null;
+    }
+
+    //#####################################################################################################
+    //Raw CAN channel for the software ISO-TP (FlashEngine, Class_FlashEngine.cs).
+    //The GODIAG ISO15765 channel hangs when sending a multi frame request (the 11 bytes 34 request blocked ~1sec,
+    //was never sent and the adapter stopped responding, 3 times), so the frames are sent and read one by one.
+    //Requests: 18 DA <ECU> F1, responces: 18 DA F1 <ECU>, 8 bytes frames.
+    private string J2534ErrorText(Exception ex)
+    {
+        J2534Exception jex = ex as J2534Exception;
+        if (jex != null) return "J2534 " + jex.Result + " | " + jex.GenericDescription + " | " + jex.SpecificDescription;
+        return ex.GetType().Name + ": " + ex.Message;
+    }
+
+    private Channel OpenRawCanChannel(Device device)
+    {
+        Channel channel;
+        try
+        {
+            //same Baud value as the ISO15765 channel that works (500k)
+            channel = device.GetChannel(Protocol.CAN, Baud.CAN, ConnectFlag.CAN_29BIT_ID, false);
+            this.method_1("DIAG: raw CAN 29bit channel opened");
+        }
+        catch (Exception ex)
+        {
+            this.method_1("DIAG: raw CAN GetChannel failed: " + J2534ErrorText(ex));
+            throw;
+        }
+
+        try
+        {
+            //the filter messages need the 29bit flag, otherwise the GODIAG takes the ID as 11bit (INVALID_MSG min/max violation)
+            MessageFilter filter = new MessageFilter();
+            filter.FilterType = Filter.PASS_FILTER;
+            filter.Mask = new byte[] { 0xFF, 0xFF, 0xFF, 0xFF };
+            filter.Pattern = new byte[] { 0x18, 0xDA, 0xF1, ECU_Byte };
+            filter.TxFlags = TxFlag.CAN_29BIT_ID;
+            channel.StartMsgFilter(filter);
+            this.method_1("DIAG: pass filter 18 DA F1 " + ECU_Byte.ToString("X2") + " set");
+        }
+        catch (Exception ex)
+        {
+            //frames are also checked by CAN ID in J2534RawTransport, so a pass all filter is enough
+            this.method_1("DIAG: pass filter failed: " + J2534ErrorText(ex) + ", trying pass all");
+            try
+            {
+                MessageFilter filterAll = new MessageFilter();
+                filterAll.FilterType = Filter.PASS_FILTER;
+                filterAll.Mask = new byte[] { 0x00, 0x00, 0x00, 0x00 };
+                filterAll.Pattern = new byte[] { 0x00, 0x00, 0x00, 0x00 };
+                filterAll.TxFlags = TxFlag.CAN_29BIT_ID;
+                channel.StartMsgFilter(filterAll);
+                this.method_1("DIAG: pass all filter set");
+            }
+            catch (Exception ex2)
+            {
+                this.method_1("DIAG: pass all filter failed: " + J2534ErrorText(ex2));
+                throw;
+            }
+        }
+
+        try
+        {
+            channel.SetConfig(new SConfig[] { new SConfig(Parameter.LOOP_BACK, 0) });
+        }
+        catch (Exception ex)
+        {
+            //echoes of our frames have the 18 DA <ECU> F1 ID and are skipped by J2534RawTransport anyway
+            this.method_1("DIAG: LOOP_BACK=0 failed (not needed): " + J2534ErrorText(ex));
+        }
+
+        //(software ISO-TP over this channel: FlashEngine in Class_FlashEngine.cs)
+        return channel;
+    }
+
+    //#####################################################################################################
+
+    //Never throws, so it cant change the flow of SendJ2534Message
+    private void LogReceived(string prefix, GetMessageResults results)
+    {
+        try
+        {
+            this.method_1(prefix + " result=" + results.Result + " (" + results.Result.GetDescription() + ") count=" + (results.Messages == null ? 0 : results.Messages.Length));
+            if (results.Messages == null) return;
+            foreach (SAE.J2534.Message message in results.Messages)
+            {
+                this.method_1("    rx flags=" + message.RxStatus + " ts=" + message.Timestamp + " data=" + smethod_1(message.Data ?? new byte[0]));
+            }
+        }
+        catch (Exception ex)
+        {
+            this.method_1(prefix + " log error: " + ex.Message);
+        }
+    }
+
+    //Resend the request and dump everything the adapter gives back, one message at a time, for ~2 sec
+    private void ProbeRawReceive(Channel channel, byte[] MessageBytes)
+    {
+        this.method_1("DIAG: raw receive probe on 29bit channel");
+        try
+        {
+            channel.ClearRxBuffer();
+            byte[] arrayCommandFinal = new byte[] { 0x18, 0xDA, ECU_Byte, 0xF1 }.Concat(MessageBytes).ToArray();
+            channel.SendMessage(new SAE.J2534.Message(arrayCommandFinal, TxFlag.CAN_29BIT_ID | TxFlag.ISO15765_FRAME_PAD));
+            this.method_1("DIAG: sent " + smethod_1(arrayCommandFinal));
+        }
+        catch (Exception ex)
+        {
+            this.method_1("DIAG: send failed: " + ex);
+            return;
+        }
+
+        for (int i = 0; i < 10; i++)
+        {
+            try
+            {
+                LogReceived("DIAG: read " + (i + 1) + "/10", channel.GetMessages(1, 200));
+            }
+            catch (Exception ex)
+            {
+                this.method_1("DIAG: read failed: " + ex.Message);
+            }
+        }
+    }
+
+    //Read-only standard OBD2 requests on 11bit 0x7E0/0x7E8 (ISO 15765-4 engine ECU addresses):
+    //01 00 (supported PIDs, single frame reply) then 09 02 (VIN, multi frame reply)
+    private void ProbeOBD11Bit(Device device)
+    {
+        this.method_1("DIAG: OBD2 11bit probe (7E0 -> 01 00, then 09 02)");
+        try
+        {
+            using (Channel channel = device.GetChannel(Protocol.ISO15765, Baud.CAN, ConnectFlag.NONE, false))
+            {
+                MessageFilter filter = new MessageFilter();
+                filter.FilterType = Filter.FLOW_CONTROL_FILTER;
+                filter.Mask = new byte[] { 0xFF, 0xFF, 0xFF, 0xFF };
+                filter.Pattern = new byte[] { 0x00, 0x00, 0x07, 0xE8 };
+                filter.FlowControl = new byte[] { 0x00, 0x00, 0x07, 0xE0 };
+                channel.StartMsgFilter(filter);
+                channel.SetConfig(new SConfig[] { new SConfig(Parameter.LOOP_BACK, 0), new SConfig(Parameter.DATA_RATE, 500000) });
+                byte[][] requests = new byte[][]
+                {
+                    new byte[] { 0x00, 0x00, 0x07, 0xE0, 0x01, 0x00 },
+                    new byte[] { 0x00, 0x00, 0x07, 0xE0, 0x09, 0x02 }
+                };
+                foreach (byte[] request in requests)
+                {
+                    channel.ClearRxBuffer();
+                    channel.SendMessage(new SAE.J2534.Message(request, TxFlag.ISO15765_FRAME_PAD));
+                    this.method_1("DIAG: sent " + smethod_1(request));
+                    for (int i = 0; i < 5; i++)
+                    {
+                        LogReceived("DIAG: 11bit read " + (i + 1) + "/5", channel.GetMessages(1, 300));
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            this.method_1("DIAG: 11bit probe failed: " + ex);
+        }
     }
 
     public void method_4(int int_0)
@@ -552,6 +920,7 @@ public class GForm_Main : DarkForm
                 }
 
                 GetMessageResults messagesReceived = channel.GetMessages(receivelenght, 1000);
+                if (DiagMode && Logs) LogReceived("DIAG: GetMessages(" + receivelenght + ", 1000)", messagesReceived);
 
                 if (messagesReceived.Result.IsOK() ||
                     (messagesReceived.Result.IsNotOK() && messagesReceived.Messages.Length > 0 && messagesReceived.Messages.Length != receivelenght))
@@ -1215,9 +1584,18 @@ public class GForm_Main : DarkForm
             if (dialog.ShowDialog() == DialogResult.OK)
             {
                 string string_Filename = dialog.FileName;
-                if (Path.GetExtension(string_Filename).ToLower().Contains("gz"))
+                string Extension = Path.GetExtension(string_Filename).ToLower();
+                if (Extension != ".gz" && Extension != ".rwd")
                 {
-                    byte_ToWrite = Class_RWD.Decompress(string_Filename);
+                    //only .rwd/.gz files: a .bin must be converted to .rwd and checked first (Convert Firmware .bin to .rwd)
+                    this.method_1("Flash cancelled: only .rwd or .gz firmware files can be flashed");
+                    DarkMessageBox.Show(this, "Only .rwd or .gz firmware files can be flashed.\n\rConvert the .bin to .rwd first.", "Flash cancelled", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                    this.Enabled = true;
+                    return;
+                }
+                if (Extension == ".gz")
+                {
+                    //the file is read and checked by FirmwareValidator below (errors are reported there)
                 }
                 else if (Path.GetExtension(string_Filename).ToLower().Contains("bin"))
                 {
@@ -1293,27 +1671,99 @@ public class GForm_Main : DarkForm
                 }
                 else
                 {
-                    byte_ToWrite = File.ReadAllBytes(string_Filename);
+                    //.rwd: read and checked by FirmwareValidator below
                 }
                 WritingBinaryMode = false;
 
-                //Decrypt firmware file and get needed variable (Decryption byte)
-                Class_RWD.LoadRWD(dialog.FileName, false, false, true, true);
+                //########## checks done here on the UI thread, before anything is sent to the ECU (FirmwareValidator)
+                string RwdPath = dialog.FileName;
+                FlashCalID = this.darkTextBox_2.Text.Trim().Trim('\0', '.');
+                FirmwareCheckResult Check = FirmwareValidator.Check(RwdPath, FlashCalID, Application.StartupPath, "", ECU_Byte);
 
-                //###############################
-                //Get Checksum and Fix it -> checksums of rwd files should mostly always be fixed, no need to fix them!
-                //###############################
+                //Recovery: after a failed flash the ECU does not answer the calibration ID read (bootloader).
+                //Then let the user choose to use the part number found in this file for the unlock key.
+                if (FlashCalID == "" && Check.PartNumber != "")
+                {
+                    DialogResult RecoveryResult = MessageBox.Show(this, "The ECU calibration ID is empty (Connect ECU did not read it).\n\rThis is expected only if the ECU is in recovery after a failed flash.\n\r\n\rUse '" + Check.PartNumber + "' (from this file) for the unlock key and continue?", "Recovery flash", MessageBoxButtons.YesNo, MessageBoxIcon.Exclamation, MessageBoxDefaultButton.Button2);
+                    if (RecoveryResult != DialogResult.Yes)
+                    {
+                        this.Enabled = true;
+                        return;
+                    }
+                    FlashCalID = Check.PartNumber;
+                    this.method_1("Recovery flash: using " + FlashCalID + " for the unlock key (calibration ID not read from the ECU)");
+                }
+                if (FlashCalID == "" && Check.PartNumber == "")
+                {
+                    //no part number: the file itself is not valid, show why
+                    this.method_1("Flash cancelled, file check failed:");
+                    foreach (string s in Check.Errors) this.method_1("  ERROR: " + s);
+                    MessageBox.Show(this, "This file can't be flashed:\n\r\n\r- " + string.Join("\n\r- ", Check.Errors), "Flash cancelled", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    this.Enabled = true;
+                    return;
+                }
+                if (FlashCalID == "")
+                {
+                    this.method_1("Flash cancelled: no ECU calibration ID (do 'Connect ECU' first)");
+                    MessageBox.Show(this, "Flash cancelled.\n\rNo ECU calibration ID, do 'Connect ECU' first.", "Flash cancelled", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                    this.Enabled = true;
+                    return;
+                }
+
+                //full check again with the calibration ID used for the unlock, and the stock reference for the differences
+                string StockReference = FindStockReference(Check.PartNumber);
+                Check = FirmwareValidator.Check(RwdPath, FlashCalID, Application.StartupPath, StockReference, ECU_Byte);
+                this.method_1("--------------------------------------");
+                this.method_1("FILE CHECK: " + (Check.Ok ? "OK" : "FAILED"));
+                foreach (string s in Check.Info) this.method_1("  " + s);
+                foreach (string s in Check.Errors) this.method_1("  ERROR: " + s);
+                if (!Check.Ok)
+                {
+                    MessageBox.Show(this, "This file can't be flashed:\n\r\n\r- " + string.Join("\n\r- ", Check.Errors), "Flash cancelled", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    this.Enabled = true;
+                    return;
+                }
+
+                bool DryRun = File.Exists(Path.Combine(Application.StartupPath, "FLASH_DRYRUN.txt"));
+                string Summary = "File: " + Path.GetFileName(RwdPath)
+                    + "\n\rSHA256: " + Check.Sha256.Substring(0, 16) + "..."
+                    + "\n\rPart number: " + Check.PartNumber + " | ECU: " + FlashCalID
+                    + "\n\rInternal checksum: OK (0x" + Check.InternalChecksum.ToString("X2") + ")"
+                    + "\n\rDifferences with stock: " + (Check.DiffCount < 0 ? "not checked (no stock file found)" : Check.DiffCount + " bytes" + (Check.DiffRanges.Count > 0 ? " at " + string.Join(", ", Check.DiffRanges.Take(10)) + (Check.DiffRanges.Count > 10 ? "..." : "") : ""))
+                    + "\n\r\n\r" + (DryRun ? "DRY RUN (FLASH_DRYRUN.txt): unlock only, nothing will be written." : "THE ECU WILL BE ERASED AND WRITTEN.")
+                    + "\n\r\n\rContinue?";
+                if (MessageBox.Show(this, Summary, "Flash Firmware", MessageBoxButtons.YesNo, MessageBoxIcon.Exclamation, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                {
+                    this.Enabled = true;
+                    return;
+                }
+
+                FlashJobToRun = new FlashJob();
+                FlashJobToRun.CalID = FlashCalID;
+                FlashJobToRun.UnlockMode = this.Unlocking_Mode;
+                FlashJobToRun.Start = Check.Start;
+                FlashJobToRun.Size = Check.Size;
+                FlashJobToRun.FirmwareEncrypted = Check.Encrypted;
+                FlashJobToRun.FirmwareKeys = Check.FirmwareKeys;
+                FlashJobToRun.DryRun = DryRun;
+                FlashFileSummary = Check;
 
                 GForm_Warning GForm_Warning_0 = new GForm_Warning();
-                if (GForm_Warning_0.ShowDialog() == DialogResult.Yes)
+                if (GForm_Warning_0.ShowDialog() != DialogResult.Yes)
+                {
+                    this.Enabled = true;
+                }
+                else
                 //if (DarkMessageBox.Show("Are you sure you want to write this file to ECU?", "Flash Tool", MessageBoxButtons.YesNo) == DialogResult.Yes)
                 {
                     GForm_Warning_0 = null;
+                    FlashLastResult = null;
+                    FlashInProgress = true;
                     this.backgroundWorker_0 = new BackgroundWorker();
                     this.backgroundWorker_0.WorkerReportsProgress = true;
-                    this.backgroundWorker_0.DoWork += new DoWorkEventHandler(this.backgroundWorker_0_DoWork_1);
+                    this.backgroundWorker_0.DoWork += new DoWorkEventHandler(this.FlashRWD_DoWork);
                     this.backgroundWorker_0.ProgressChanged += new ProgressChangedEventHandler(this.method_18);
-                    this.backgroundWorker_0.RunWorkerCompleted += new RunWorkerCompletedEventHandler(this.method_19);
+                    this.backgroundWorker_0.RunWorkerCompleted += new RunWorkerCompletedEventHandler(this.FlashRWD_Completed);
                     this.backgroundWorker_0.RunWorkerAsync();
                 }
             }
@@ -1650,6 +2100,188 @@ public class GForm_Main : DarkForm
             {
                 DarkMessageBox.Show(ex.Message);
             }
+        }
+    }
+
+    //.rwd firmware flash (Flash Firmware button): the UDS sequence and the software ISO-TP are in FlashEngine
+    //(Class_FlashEngine.cs, tested against a simulated ECU with --selftest), this only opens the adapter,
+    //keeps the PC awake and writes the logs. backgroundWorker_0_DoWork_1 is still used for the full .bin flash.
+    private FlashJob FlashJobToRun;
+    private FirmwareCheckResult FlashFileSummary;
+    private FlashResult FlashLastResult;
+    private bool FlashInProgress = false;
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern uint SetThreadExecutionState(uint esFlags);
+    [System.Runtime.InteropServices.DllImport("winmm.dll")]
+    private static extern uint timeBeginPeriod(uint uPeriod);
+    [System.Runtime.InteropServices.DllImport("winmm.dll")]
+    private static extern uint timeEndPeriod(uint uPeriod);
+    private const uint ES_CONTINUOUS = 0x80000000;
+    private const uint ES_SYSTEM_REQUIRED = 0x00000001;
+
+    //stock firmware of the same part number in the 'stock' folder next to the tool folder, "" when not found
+    private string FindStockReference(string PartNumber)
+    {
+        try
+        {
+            if (PartNumber == "") return "";
+            string StockDir = Path.GetFullPath(Path.Combine(Application.StartupPath, "..", "stock"));
+            if (!Directory.Exists(StockDir)) return "";
+            foreach (string ThisFile in Directory.GetFiles(StockDir))
+            {
+                string Name = Path.GetFileName(ThisFile).ToUpper();
+                if (Name.StartsWith(PartNumber.ToUpper()) && (Name.EndsWith(".GZ") || Name.EndsWith(".RWD"))) return ThisFile;
+            }
+        }
+        catch { }
+        return "";
+    }
+
+    private void FlashRWD_DoWork(object sender, DoWorkEventArgs e)
+    {
+        DiagMode = true;
+        FlashResult Result = new FlashResult();
+        StreamWriter Session = null;
+        string SessionPath = "";
+        bool UsePin12 = File.Exists(Path.Combine(Application.StartupPath, "FLASH_PIN12.txt"));
+
+        //keep the PC awake (no sleep in the middle of a flash) and use 1ms timers for the STmin delays
+        SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+        timeBeginPeriod(1);
+        try
+        {
+            //session log: every line and every CAN frame of this flash
+            try
+            {
+                string LogDir = Path.Combine(Application.StartupPath, "flash_logs");
+                Directory.CreateDirectory(LogDir);
+                SessionPath = Path.Combine(LogDir, "flash_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".log");
+                Session = new StreamWriter(SessionPath, false, Encoding.UTF8);
+            }
+            catch (Exception ex)
+            {
+                this.method_1("Could not create the flash session log: " + ex.Message);
+            }
+            StreamWriter S = Session;
+            Action<string> FileLine = delegate (string s)
+            {
+                if (S == null) return;
+                try { S.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff") + " " + s); } catch { }
+            };
+
+            FileLine("FLASH SESSION " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " | tool " + Version);
+            FileLine("Adapter: " + J2534AdapterName);
+            FileLine("ECU calibration: " + FlashJobToRun.CalID + " | CAN 0x" + ECU_Byte.ToString("X2") + " | dry run: " + FlashJobToRun.DryRun + " | pin 12: " + (UsePin12 ? "ON" : "not used"));
+            if (FlashFileSummary != null)
+            {
+                foreach (string s in FlashFileSummary.Info) FileLine("FILE " + s);
+            }
+
+            using (API api = APIFactory.GetAPI(J2534AdapterName))
+            using (Device device = api.GetDevice(""))
+            {
+                try { FileLine("Adapter firmware: " + device.FirmwareVersion + " | driver: " + device.DriverVersion + " | API: " + device.APIVersion); } catch { }
+                using (Channel channel = OpenRawCanChannel(device))
+                {
+                    FlashEngine Engine = new FlashEngine();
+                    Engine.Transport = new J2534RawTransport(device, channel, ECU_Byte);
+                    Engine.EcuByte = ECU_Byte;
+                    Engine.Log = delegate (string s)
+                    {
+                        this.method_1(s);
+                        FileLine(s);
+                        try { if (S != null) S.Flush(); } catch { }
+                    };
+                    Engine.FrameLog = FileLine;
+                    Engine.Progress = delegate (int p) { this.method_5(p); };
+                    Engine.Battery = delegate (double v)
+                    {
+                        SetBatteryText(double.IsNaN(v) ? "-- (flashing)" : v.ToString("0.00", CultureInfo.InvariantCulture) + " V (flashing)");
+                    };
+                    string KeyCalID = FlashJobToRun.CalID;
+                    Engine.KeyFunction = delegate (byte[] seed) { return Class_Cypher.GetKey01(seed, KeyCalID); };
+
+                    try
+                    {
+                        if (UsePin12)
+                        {
+                            device.SetProgrammingVoltage(Pin.PIN_12, 5000);
+                            Engine.Log("Pin 12 programming voltage: ON (FLASH_PIN12.txt found)");
+                        }
+                        Result = Engine.RunFlash(FlashJobToRun);
+                    }
+                    finally
+                    {
+                        if (UsePin12)
+                        {
+                            try { device.SetProgrammingVoltage(Pin.PIN_12, -1); }
+                            catch (Exception ex) { Engine.Log("Could not turn off pin 12 voltage: " + J2534ErrorText(ex)); }
+                        }
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Result.Success = false;
+            Result.Message = "error: " + J2534ErrorText(ex);
+            this.method_1("FLASH ERROR at " + Result.Step + ":" + Environment.NewLine + ex);
+            try { if (Session != null) Session.WriteLine("FLASH ERROR at " + Result.Step + ": " + ex); } catch { }
+        }
+        finally
+        {
+            string Line = "FLASH RESULT: " + (Result.Success ? "SUCCESS" : "FAILED") + " | step: " + Result.Step + " | " + Result.Message + " | blocks " + Result.BlocksSent + "/" + Result.BlocksTotal + (Result.Success ? "" : (Result.EraseStarted ? " | ECU WAS ERASED" : " | ECU not erased"));
+            this.method_1(Line);
+            try
+            {
+                if (Session != null)
+                {
+                    Session.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff") + " " + Line);
+                    Session.Close();
+                    this.method_1("Flash session log: " + SessionPath);
+                }
+            }
+            catch { }
+            FlashLastResult = Result;
+            timeEndPeriod(1);
+            SetThreadExecutionState(ES_CONTINUOUS);
+            this.backgroundWorker_0.ReportProgress(0);
+            DiagMode = false;
+        }
+    }
+
+    private void FlashRWD_Completed(object sender, RunWorkerCompletedEventArgs e)
+    {
+        FlashInProgress = false;
+        try
+        {
+            this.darkLabel_5.Text = "";
+        }
+        catch { }
+        this.Enabled = true;
+
+        FlashResult Result = FlashLastResult ?? new FlashResult { Message = "no result (unexpected)" };
+        if (Result.Success)
+        {
+            MessageBox.Show(this, "Flash finished successfully.\n\r" + Result.Message + "\n\r\n\rTurn the ignition OFF for 10 seconds, then ON, then start the car.", "Flash finished", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
+            return;
+        }
+        if (Result.EraseStarted)
+        {
+            MessageBox.Show(this, "FLASH FAILED AFTER ERASING THE ECU.\n\rStep: " + Result.Step + "\n\r" + Result.Message + "\n\r\n\rThe ECU stays in its bootloader and can be flashed again.\n\rKeep the ignition ON, unplug/replug the adapter if it is not available,\n\rthen flash the stock .rwd (answer Yes to 'Recovery flash').", "FLASH FAILED", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+        MessageBox.Show(this, "Flash stopped before erasing, the ECU was not changed.\n\rStep: " + Result.Step + "\n\r" + Result.Message, "Flash stopped", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+    }
+
+    //no closing the tool while a flash is running
+    private void GForm_Main_FormClosing(object sender, FormClosingEventArgs e)
+    {
+        if (FlashInProgress)
+        {
+            e.Cancel = true;
+            MessageBox.Show(this, "A flash is running, the tool can't be closed now.", "Flash running", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
         }
     }
 
@@ -2164,6 +2796,8 @@ public class GForm_Main : DarkForm
             this.darkProgressBar_0.Name = "darkProgressBar_0";
             this.darkProgressBar_0.Size = new System.Drawing.Size(519, 23);
             this.darkProgressBar_0.TabIndex = 67;
+            //DarkUI default true: the bar never went back below the last value (stuck at ~95 % from the rwd decrypt)
+            this.darkProgressBar_0.LockGoingBack = false;
             // 
             // darkLabel_7
             // 
@@ -2770,24 +3404,44 @@ public class GForm_Main : DarkForm
 
     private void darkButtonJ2534Command_Click(object sender, EventArgs e)
     {
-        using (API api = APIFactory.GetAPI(J2534AdapterName))
+        //same transport and request code as the .rwd flash (FlashEngine over raw CAN), every frame is logged
+        DiagMode = true;
+        try
         {
-            try
+            using (API api = APIFactory.GetAPI(J2534AdapterName))
             {
-                using (Device device = api.GetDevice(""))
+                try
                 {
-                    using (Channel channel = device.GetChannel(Protocol.ISO15765, Baud.CAN, ConnectFlag.CAN_29BIT_ID, false))
+                    using (Device device = api.GetDevice(""))
                     {
-                        LoadJ2534Channel(channel);
-
-                        SendJ2534Message(channel, GetBytesArrayFromCommandText(), 3, true);
+                        using (Channel channel = OpenRawCanChannel(device))
+                        {
+                            byte[] Command = GetBytesArrayFromCommandText();
+                            if (Command == null || Command.Length == 0)
+                            {
+                                this.method_1("J2534 Command: nothing to send");
+                                return;
+                            }
+                            FlashEngine Engine = new FlashEngine();
+                            Engine.Transport = new J2534RawTransport(device, channel, ECU_Byte);
+                            Engine.EcuByte = ECU_Byte;
+                            Engine.Log = delegate (string s) { this.method_1(s); };
+                            Engine.FrameLog = delegate (string s) { this.method_1("  " + s); };
+                            byte[] Received = Engine.Request(Command, true);
+                            this.method_1("J2534 Command result: " + (Received == null ? "no responce" : FlashEngine.Hex(Received)) + (Engine.BadResponse ? " (negative or none)" : ""));
+                        }
                     }
                 }
+                catch (Exception ex)
+                {
+                    this.method_1("J2534 Command error: " + J2534ErrorText(ex) + Environment.NewLine + ex);
+                    DarkMessageBox.Show(ex.Message);
+                }
             }
-            catch (Exception ex)
-            {
-                DarkMessageBox.Show(ex.Message);
-            }
+        }
+        finally
+        {
+            DiagMode = false;
         }
     }
 

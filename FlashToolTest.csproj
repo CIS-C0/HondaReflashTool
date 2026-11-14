@@ -69,6 +69,8 @@
     <Compile Include="Class_Checksums.cs" />
     <Compile Include="Class_ODB.cs" />
     <Compile Include="Class_ECUS.cs" />
+    <Compile Include="Class_FlashEngine.cs" />
+    <Compile Include="Class_FlashSelfTest.cs" />
     <Compile Include="Class_Cypher.cs" />
     <Compile Include="Class_RWD.cs" />
     <Compile Include="frmOBD2Scan.cs">

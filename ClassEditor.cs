@@ -319,6 +319,10 @@ internal class ClassEditor
             }
             this.ValuesChanged = false;
 
+            //Fix Checksums before making the saving copy, otherwise a partial firmware .bin
+            //(copied without the fake bootloader below) is saved with the old checksum byte
+            FixChecksums();
+
             //################################################
             byte[] SavingBytes = this.ROM_Bytes;
 
@@ -338,9 +342,6 @@ internal class ClassEditor
                     SavingBytes = BufferBytes;
                 }
             }
-
-            //Fix Checksums
-            FixChecksums();
 
             File.Create(string_4).Dispose();
             File.WriteAllBytes(string_4, SavingBytes);

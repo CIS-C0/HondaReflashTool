@@ -105,7 +105,18 @@ public class Class_Checksums
         }
 
         byte num = BufferBytes[CheckLocation];
-        byte num2 = GetChecksumArea(BufferBytes, 0, CheckLocation);
+        byte num2;
+        if (BufferBytes.Length == 0x100000 && CheckLocation == 0x8400)
+        {
+            //SH7058 1Mb full rom: firmware area 0x8000-0xFFFFF byte sum = 0 mod 256 (see VerifyChecksumFWBin)
+            byte[] Firmware = new byte[BufferBytes.Length - 0x8000];
+            Array.Copy(BufferBytes, 0x8000, Firmware, 0, Firmware.Length);
+            num2 = FirmwareValidator.ExpectedChecksum256(Firmware, CheckLocation - 0x8000);
+        }
+        else
+        {
+            num2 = GetChecksumArea(BufferBytes, 0, CheckLocation);
+        }
         if (num != num2)
         {
             GForm_Main_0.method_1("Checksum miss match.");
@@ -145,6 +156,8 @@ public class Class_Checksums
 
         //Remake/remove bootloader section in case the bytes array is a full binary
         byte[] BufferBytesForChecking = new byte[] { };
+        //firmware only file (no bootloader): it was never filled here, so the checksum was computed on nothing
+        if (FWFileBytes.Length - 1 == 0xF7FFF) BufferBytesForChecking = FWFileBytes;
         if (FWFileBytes.Length - 1 == 0xFFFFF)
         {
             BufferBytesForChecking = new byte[FWFileBytes.Length - 0x8000];
@@ -156,12 +169,22 @@ public class Class_Checksums
             for (int i = 0; i < BufferBytesForChecking.Length; i++) BufferBytesForChecking[i] = FWFileBytes[i + 0x10000];
         }
 
-        byte num = Class_RWD.BootloaderSum;
-        byte num2 = Class_RWD.GetChecksumFWBin(BufferBytesForChecking, CheckLocation);
+        int ThisSum;
+        if (BufferBytesForChecking.Length == 0xF8000 && CheckLocation >= 0 && CheckLocation < BufferBytesForChecking.Length)
+        {
+            //SH7058 1Mb (R42 verified on A240 and A220): the checksum byte makes the byte sum of the firmware area
+            //(0x8000-0xFFFFF) equal 0 mod 256. The bootloader sum + mod 255 algorithm below is wrong for these ECUs.
+            ThisSum = FirmwareValidator.ExpectedChecksum256(BufferBytesForChecking, CheckLocation);
+        }
+        else
+        {
+            byte num = Class_RWD.BootloaderSum;
+            byte num2 = Class_RWD.GetChecksumFWBin(BufferBytesForChecking, CheckLocation);
 
-        int ThisSum = num;
-        ThisSum += num2;
-        if (ThisSum >= 256) ThisSum -= 255;
+            ThisSum = num;
+            ThisSum += num2;
+            if (ThisSum >= 256) ThisSum -= 255;
+        }
 
         byte chk = BufferBytes[CheckLocationInBIN];
         /*Console.WriteLine("Bootsum: " + num.ToString("X"));
