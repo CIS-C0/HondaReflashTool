@@ -24,6 +24,8 @@ Tested on one car and one adapter only. Use at your own risk.
 | `Class_Checksums.cs` | 1 MB SH7058: the byte at ROM 0x8400 makes the firmware area 0x8000-0xFFFFF sum to **0 mod 256** (proven on the A240 and A220 stock files). The previous mod-255 rule was wrong for this ECU. |
 | `ClassEditor.cs` | Checksum fixed before saving. |
 | `GForm_Main.cs` | Flash through the new engine; VIN read with a multi-frame request; dry run while `FLASH_DRYRUN.txt` exists next to the exe; pin 12 programming voltage only with `FLASH_PIN12.txt`; battery voltage checks (refuses below 11.5 V); per-flash log of every CAN frame in `flash_logs\`; standard Windows MessageBox for flash confirmations (default = No). |
+| `Class_Cypher.cs` | `GetKey41`: one key set per algorithm byte for all 37 level 0x41 algorithms found in Honda's rewrite files (see README). Fixes the upstream rotate counts for 0x1A (RDX) and 0x20 (Freed) and the missing adder for 0x08 (CR-V). Checked against the KeiFlash key code on 148 seeds and against the key a real 37805-RK2 accepted. |
+| `GForm_Main.cs` (27 42) | The level 0x41 key is sent as `27 42 K3 K2 K1 K0 alg`; upstream sent two key bytes then the algorithm. |
 | `Class_Startup.cs` | `--selftest` command line entry. |
 | `FlashToolTest.csproj` | New files added. |
 

@@ -1080,9 +1080,12 @@ public class GForm_Main : DarkForm
                             array8[3] = bytes[1];  //SecurityKey Byte2
                             if (!TwoBytesMode)
                             {
-                                array8[2] = bytes[2];  //SecurityKey Byte3
-                                array8[3] = bytes[3];  //SecurityKey Byte4
-                                array8[4] = b;         //Algorithm Byte
+                                // 27 42, key big-endian, algorithm byte
+                                array8[2] = bytes[3];
+                                array8[3] = bytes[2];
+                                array8[4] = bytes[1];
+                                array8[5] = bytes[0];
+                                array8[6] = b;
                             }
                             byte[] byte_2 = new byte[] { 0x67, (byte)(SeedSendByte + 1) };
                             Received = SendJ2534Message(channel, array8, 3, true);
@@ -1889,9 +1892,12 @@ public class GForm_Main : DarkForm
                             array8[3] = bytes[1];  //SecurityKey Byte2
                             if (!TwoBytesMode)
                             {
-                                array8[2] = bytes[2];  //SecurityKey Byte3
-                                array8[3] = bytes[3];  //SecurityKey Byte4
-                                array8[4] = b;         //Algorithm Byte
+                                // 27 42, key big-endian, algorithm byte
+                                array8[2] = bytes[3];
+                                array8[3] = bytes[2];
+                                array8[4] = bytes[1];
+                                array8[5] = bytes[0];
+                                array8[6] = b;
                             }
                             byte[] byte_2 = new byte[] { 0x67, (byte)(SeedSendByte + 1) };
                             Received = SendJ2534Message(channel, array8, 3, true);

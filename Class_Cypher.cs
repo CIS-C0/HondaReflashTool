@@ -86,129 +86,90 @@ public class Class_Cypher
         return ToUInt16BE(FinalKey);
     }
 
-    //################################################################################################################################################
-    //################################################################################################################################################
-    //################################################################################################################################################
-    //THOSES FUNCTIONS WORKS FOR 0x27,0x41 SEED REQUEST
+    // Key for security access 27 41 / 27 42 (memory read).
 
-    public static uint GetKey41(uint uint_0, byte byte_0)
+    private struct Key41Set
     {
-        uint uint_ = 0U;
-        uint uint_2 = 0U;
-        uint KeyBytes1 = 0U;
-        uint KeyBytes2 = 0U;
-        uint FinalAdder = 0U;
-
-        switch (byte_0)
+        public readonly uint Key1, Rot1, Key2, Rot2, Adder;
+        public Key41Set(uint key1, uint rot1, uint key2, uint rot2, uint adder)
         {
-            case 1:
-                goto IL_111;    //CIVIC 06-10 (All models??)
-            case 2:
-                goto IL_127;    //cant be 0x02
-            case 3:
-                goto IL_146;    //cant be 0x03 (default switch that does not work**)
-            case 4:
-                goto IL_15C;    //RIDGELINE 06-13
-            case 8:
-                goto IL_160;    //CRV 07-10
-            case 26:
-                goto IL_165;    //RDX 07-12
-            case 32:
-                goto IL_161;    //FREED 11-13
-            default:
-                {
-                    goto IL_146;    //always this switch??
-                }
+            Key1 = key1; Rot1 = rot1; Key2 = key2; Rot2 = rot2; Adder = adder;
         }
-    //#########################################
-    /*IL_FB:
-        uint_ = 1U;
-        uint_2 = 1;
-        num = 890661056U;
-        num2 = 1088200887U;
-        num3 = 0U;
-        goto IL_170;*/
-    //#########################################
-    IL_111:             //Test#1 work for 0x01 algorithm
-        //CIVIC 06-10 (All models??) | AE 0D 23 FF 40 65 58 B3
-        uint_ = 2U;
-        uint_2 = 0U;
-        KeyBytes1 = 2920096767U;
-        KeyBytes2 = 1080383667U;
-        FinalAdder = 0U;
-        goto IL_170;
-    //#########################################
-    IL_127:
-        DarkMessageBox.Show("Unknown Algorithm ID dectected, No Keys Available", "Security Issue", MessageBoxButtons.OK, MessageBoxIcon.Hand);
-        return 0U;
-    //#########################################
-    IL_146:             //Test#2 (Default Switch, NOT WORK**)
-        uint_ = 2U;
-        uint_2 = 0U;
-        KeyBytes1 = 3129510011U;
-        KeyBytes2 = 0U;
-        FinalAdder = 955378367U;
-        goto IL_170;
-    //#########################################
-    IL_15C:             //Test#3 should works without issue
-        //RIDGELINE 06-13 | 16 A4 AB B0 BF E8 5A 6D
-        uint_ = 1U;
-        uint_2 = 0U;
-        KeyBytes1 = 379890608U;
-        KeyBytes2 = 3219675757U;
-        FinalAdder = 0U;
-        goto IL_170;
-    //#########################################
-    IL_160:            //Test#4 should works without issue
-        //CRV 07-10 KEY BYTES | 6D 75 32 AC 9D 62 3B 64
-        uint_ = 2U;
-        uint_2 = 0U;
-        KeyBytes1 = BitConverter.ToUInt32(new byte[] { 0xac, 0x32, 0x75, 0x6d }, 0);
-        KeyBytes2 = BitConverter.ToUInt32(new byte[] { 0x64, 0x3b, 0x62, 0x9d }, 0);
-        FinalAdder = 0U;
-        goto IL_170;
-    //#########################################
-    //#########################################
-    //#########################################
-    // Those are NOT working!!!
-    IL_161:
-        //FREED 11-13 | 95 58 3E 2C F3 96 B5 6F
-        uint_ = 3U;
-        uint_2 = 0U;
-        KeyBytes1 = BitConverter.ToUInt32(new byte[] { 0x2c, 0x3e, 0x58, 0x95 }, 0);
-        KeyBytes2 = BitConverter.ToUInt32(new byte[] { 0x6f, 0xb5, 0x96, 0xf3 }, 0);
-        FinalAdder = 0U;
-        goto IL_170;
-    IL_165:
-        //RDX KEY BYTES | 67 E9 76 C1 78 3E 17 39
-        uint_ = 2U;
-        uint_2 = 0U;
-        KeyBytes1 = BitConverter.ToUInt32(new byte[] { 0xC1, 0x76, 0xE9, 0x67 }, 0);
-        KeyBytes2 = BitConverter.ToUInt32(new byte[] { 0x39, 0x17, 0x3E, 0x78 }, 0);
-        FinalAdder = 0U;
-    //#########################################
-    //#########################################
-    //#########################################
-    IL_170:
-        //PERFORM CYPHER WORK BELLOW
-        /*Console.WriteLine("num:" + num.ToString());         //num       = 2920096767U -> FF-23-0D-AE
-        Console.WriteLine("num2:" + num2.ToString());       //num2      = 1080383667U -> B3-58-65-40
-        Console.WriteLine("num3:" + num3.ToString());       //num3      = 0
-        Console.WriteLine("uint_:" + uint_.ToString());     //uint_     = 2
-        Console.WriteLine("uint_2:" + uint_2.ToString());   //uint_2    = 0*/
-        uint num6 = Class_Cypher.smethod_3(KeyBytes1 + uint_0, uint_);
-        uint num7 = Class_Cypher.smethod_4(KeyBytes2 + uint_0, uint_2);
-        return (num6 ^ num7 ^ (uint_0 & 65535U) * (uint_0 >> 16)) + FinalAdder;
     }
 
-    public static uint smethod_3(uint uint_0, uint uint_1)
+    // Key sets by the algorithm byte the ECU sends with its seed, from the ROMs in
+    // Honda's rewrite files. Comments list the part-number prefixes that use each set.
+    private static readonly Dictionary<byte, Key41Set> Keys41 = new Dictionary<byte, Key41Set>
     {
-        return uint_0 << (int)((byte)uint_1) | uint_0 >> (int)(32 - (byte)uint_1);
+        { 0x01, new Key41Set(0xAE0D23FF, 2, 0x406558B3, 0, 0x00000000) },   // 37805-RMX, RNA, RNB, RNC, RND, RNE, RNF, RNG, RNH, RNJ, RNL, RNT, RNX, RRA, RRB, RRC, RRD, RRF, RRH
+        { 0x03, new Key41Set(0xBA88887B, 2, 0x00000000, 0, 0x38F1EABF) },   // 37805-RSH, RSJ, RSP
+        { 0x04, new Key41Set(0x16A4ABB0, 1, 0xBFE85A6D, 0, 0x00000000) },   // 37805-RJE
+        { 0x05, new Key41Set(0x41925035, 3, 0x94FE20CB, 1, 0x05546276) },   // 37805-RN0
+        { 0x06, new Key41Set(0x84AE1368, 0, 0x00000000, 2, 0x4CA58263) },   // 37805-R8F, RYE
+        { 0x07, new Key41Set(0x00000000, 3, 0x7279F20E, 0, 0x8E3E8FAA) },   // 37805-RV0
+        { 0x08, new Key41Set(0x6D7532AC, 2, 0x9D623B64, 0, 0x3B7868CF) },   // 37805-REX, REZ, RZA, RZP, RZS, RZT, RZV
+        { 0x09, new Key41Set(0xBC90A75C, 3, 0x41B85234, 2, 0x00000000) },   // 37805-RDA, RDB, RJA, RKG
+        { 0x0A, new Key41Set(0x00000000, 2, 0xC5F36646, 3, 0x69672ADD) },   // 37805-R0N, RBR
+        { 0x0B, new Key41Set(0xFAFECC04, 1, 0xE846FD92, 0, 0x167294BC) },   // 37805-PCX, PZX, RP3
+        { 0x0C, new Key41Set(0x00000000, 0, 0x2584E18A, 2, 0xBE463505) },   // 37805-RL5, RL6
+        { 0x0D, new Key41Set(0x693CF077, 3, 0x68B758F9, 3, 0x00000000) },   // 37805-RK1, RK2
+        { 0x0E, new Key41Set(0x00000000, 0, 0x443BBE2E, 2, 0x69C66F64) },   // 37805-RTW
+        { 0x0F, new Key41Set(0x00000000, 2, 0x6AB12711, 0, 0xDE884609) },   // 37805-R37
+        { 0x10, new Key41Set(0x00000000, 3, 0xF010F4AE, 0, 0xBE8B19BB) },   // 37805-RBJ, RBK
+        { 0x11, new Key41Set(0x00000000, 2, 0x0F182F84, 3, 0x2AF4532B) },   // 37805-R8A
+        { 0x13, new Key41Set(0x27AC9F6B, 0, 0x00000000, 1, 0x8B556903) },   // 37805-RB0, RB1, RB2, RB6, RB7, RB9, RC0, RC1, RC8, RD1, RD7, RD8, RD9
+        { 0x14, new Key41Set(0x41CEEC74, 2, 0x00000000, 3, 0xA75A47A4) },   // 37805-RE0, RP6, RSL
+        { 0x16, new Key41Set(0xABDF4D17, 3, 0xED7F7AA4, 0, 0x00000000) },   // 37805-R8K
+        { 0x17, new Key41Set(0x3E3A1BAE, 1, 0x00000000, 0, 0x40D4AA26) },   // 37805-RL8
+        { 0x19, new Key41Set(0x00000000, 2, 0x5BC6EC76, 3, 0x56E98BC6) },   // 37805-R70, R71, R72, R74, R75, R76, R77, R78, R84
+        { 0x1A, new Key41Set(0x67E976C1, 0, 0x783E1739, 2, 0x00000000) },   // 37805-RL9, RWC
+        { 0x1B, new Key41Set(0x42BB4FC8, 3, 0x00000000, 0, 0x2A52E631) },   // 37805-R40, R41, R42, R43, R44, R46, R48, R49
+        { 0x1C, new Key41Set(0xA2951C93, 0, 0x74B440E6, 3, 0x00000000) },   // 37805-RME
+        { 0x1F, new Key41Set(0x63721CCA, 3, 0x2B773741, 2, 0xB746B250) },   // 37805-RGL, RGM, RGW
+        { 0x20, new Key41Set(0x95583E2C, 0, 0xF396B56F, 3, 0x00000000) },   // 37805-RD2, RK8, RK9
+        { 0x22, new Key41Set(0x34D47B24, 2, 0xBAF4477A, 1, 0xCDC20BE6) },   // 37806-RYE
+        { 0x24, new Key41Set(0x9040753C, 1, 0x284C1451, 0, 0x00000000) },   // 37806-RD2
+        { 0x25, new Key41Set(0x00000000, 0, 0x31135FD1, 3, 0xE9096353) },   // 37806-RP6
+        { 0x26, new Key41Set(0x00000000, 2, 0x11249380, 3, 0x80DD9B0B) },   // 37806-RBJ, RBK
+        { 0x28, new Key41Set(0x642EB0B8, 3, 0x6D933F13, 1, 0x00000000) },   // 37806-RTW
+        { 0x29, new Key41Set(0x00000000, 1, 0x0488B33D, 0, 0xEEA21D19) },   // 37806-RN0
+        { 0x2A, new Key41Set(0x28F17A60, 3, 0x00000000, 1, 0x9EC4A055) },   // 37806-RKG
+        { 0x2E, new Key41Set(0x7E9C33C7, 1, 0x00000000, 0, 0x71EFF29F) },   // 37806-R8K
+        { 0x2F, new Key41Set(0xBFE9D9EA, 1, 0x00000000, 0, 0x86F9BF3D) },   // 37806-R8A
+        { 0x33, new Key41Set(0x00000000, 0, 0x4EDE9181, 2, 0x06299BE5) },   // 37806-RE0, RSL
+        { 0x34, new Key41Set(0xD37EE6A4, 0, 0xF806AF67, 2, 0x95B73E14) },   // 37806-RV0
+    };
+
+    /// <summary>Computes the 27 42 key for a seed, or returns 0 if the algorithm is unknown.</summary>
+    /// <param name="seed">The 4-byte seed, read big-endian.</param>
+    /// <param name="algorithm">The algorithm byte that follows the seed.</param>
+    public static uint GetKey41(uint seed, byte algorithm)
+    {
+        Key41Set k;
+        if (!Keys41.TryGetValue(algorithm, out k))
+        {
+            DarkMessageBox.Show("Unknown algorithm 0x" + algorithm.ToString("X2") + ", no keys available", "Security Issue", MessageBoxButtons.OK, MessageBoxIcon.Hand);
+            return 0U;
+        }
+        return ComputeKey41(seed, k.Key1, k.Rot1, k.Key2, k.Rot2, k.Adder);
     }
 
-    public static uint smethod_4(uint uint_0, uint uint_1)
+    /// <summary>The ECU's own key formula.</summary>
+    public static uint ComputeKey41(uint seed, uint key1, uint rot1, uint key2, uint rot2, uint adder)
     {
-        return uint_0 >> (int)((byte)uint_1) | uint_0 << (int)(32 - (byte)uint_1);
+        uint a = RotateLeft(key1 + seed, rot1);
+        uint b = RotateRight(key2 + seed, rot2);
+        return (a ^ b ^ (seed & 0xFFFFU) * (seed >> 16)) + adder;
+    }
+
+    private static uint RotateLeft(uint x, uint n)
+    {
+        return n == 0 ? x : x << (int)n | x >> (int)(32 - n);
+    }
+
+    private static uint RotateRight(uint x, uint n)
+    {
+        return n == 0 ? x : x >> (int)n | x << (int)(32 - n);
     }
 
     public Class_Cypher()

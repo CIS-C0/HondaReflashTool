@@ -115,9 +115,9 @@ that ROM's key check in an emulator: the computed key was accepted and a wrong k
 key = (rol32(seed + key1, R1) ^ ror32(seed + key2, R2) ^ (seed >> 16) * (seed & 0xFFFF)) + adder
 ```
 
-The tool in this version only has algorithms 0x01, 0x04, 0x08, 0x1A and 0x20, and its rotate counts for 0x1A
-and 0x20, and its adder for 0x08, differ from this table. "Part prefixes" are the letters after 37805- / 37806-;
-"?" means no model name was found.
+This version's tool uses this table (`Class_Cypher.GetKey41`), picking the set by the algorithm byte the ECU sends
+with its seed. The upstream tool had wrong rotate counts for 0x1A and 0x20, no adder for 0x08, and sent the 27 42 key
+bytes in the wrong order. "Part prefixes" are the letters after 37805- / 37806-; "?" means no model name was found.
 
 **Engine computers (37805)**
 
