@@ -1068,6 +1068,11 @@ public class GForm_Main : DarkForm
                             uint value = 0;
                             if (!TwoBytesMode) value = Class_Cypher.GetKey41(BitConverter.ToUInt32(array6, 0), b);
                             else value = Class_Cypher.GetKey01(array6, darkTextBox_2.Text);
+                            if (!TwoBytesMode && value == 0)   //unknown algorithm: a wrong key would cost an unlock attempt
+                            {
+                                this.method_1("No key for this algorithm, nothing sent. ECU is NOT Unlocked!");
+                                return;
+                            }
 
                             byte[] bytes = BitConverter.GetBytes(value);
                             this.method_1("Security Request - Key to Send:" + smethod_1(bytes));
@@ -1080,9 +1085,12 @@ public class GForm_Main : DarkForm
                             array8[3] = bytes[1];  //SecurityKey Byte2
                             if (!TwoBytesMode)
                             {
-                                array8[2] = bytes[2];  //SecurityKey Byte3
-                                array8[3] = bytes[3];  //SecurityKey Byte4
-                                array8[4] = b;         //Algorithm Byte
+                                // 27 42, key big-endian, algorithm byte
+                                array8[2] = bytes[3];
+                                array8[3] = bytes[2];
+                                array8[4] = bytes[1];
+                                array8[5] = bytes[0];
+                                array8[6] = b;
                             }
                             byte[] byte_2 = new byte[] { 0x67, (byte)(SeedSendByte + 1) };
                             Received = SendJ2534Message(channel, array8, 3, true);
@@ -1877,6 +1885,11 @@ public class GForm_Main : DarkForm
                             uint value = 0;
                             if (!TwoBytesMode) value = Class_Cypher.GetKey41(BitConverter.ToUInt32(array6, 0), b);
                             else value = Class_Cypher.GetKey01(array6, darkTextBox_2.Text);
+                            if (!TwoBytesMode && value == 0)   //unknown algorithm: a wrong key would cost an unlock attempt
+                            {
+                                this.method_1("No key for this algorithm, nothing sent. ECU is NOT Unlocked!");
+                                return;
+                            }
 
                             byte[] bytes = BitConverter.GetBytes(value);
                             this.method_1("Security Request - Key to Send:" + smethod_1(bytes));
@@ -1889,9 +1902,12 @@ public class GForm_Main : DarkForm
                             array8[3] = bytes[1];  //SecurityKey Byte2
                             if (!TwoBytesMode)
                             {
-                                array8[2] = bytes[2];  //SecurityKey Byte3
-                                array8[3] = bytes[3];  //SecurityKey Byte4
-                                array8[4] = b;         //Algorithm Byte
+                                // 27 42, key big-endian, algorithm byte
+                                array8[2] = bytes[3];
+                                array8[3] = bytes[2];
+                                array8[4] = bytes[1];
+                                array8[5] = bytes[0];
+                                array8[6] = b;
                             }
                             byte[] byte_2 = new byte[] { 0x67, (byte)(SeedSendByte + 1) };
                             Received = SendJ2534Message(channel, array8, 3, true);
